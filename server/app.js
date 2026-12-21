@@ -7,12 +7,16 @@ const express = require("express");
 const multer = require("multer");
 const { createPasswordGate } = require("./auth");
 const { dbFile } = require("./config");
+const {
+  createDashboardSync,
+  dashboardPath,
+  resolveDashboardPath,
+} = require("./dashboard");
 const { getSchema, withDb } = require("./db");
 const { ImportManager } = require("./import-job");
 const { rateLimit } = require("./rate-limit");
 const { validateSelect } = require("./sql-guard");
 
-const INDEX_HTML = path.resolve(__dirname, "..", "index.html");
 const MAX_UPLOAD_BYTES = 500 * 1024 * 1024;
 const QUERY_ROW_LIMIT = 200;
 
@@ -55,13 +59,22 @@ function createApp(options = {}) {
   const dataDir = options.dataDir || process.env.HEALTH_DATA_DIR || "/data";
   const repoRoot = options.repoRoot || path.resolve(__dirname, "..");
   const python = options.python || process.env.PYTHON || "python3";
+  const dashboardOutput = options.dashboardOutput || dashboardPath(dataDir);
+  const dashboardSync =
+    options.dashboardSync ||
+    createDashboardSync({
+      repoRoot,
+      dataDir,
+      python,
+      output: dashboardOutput,
+    });
   const imports =
     options.imports ||
     new ImportManager({
       repoRoot,
       dataDir,
       python,
-      dashboardOutput: options.dashboardOutput,
+      dashboardOutput,
     });
 
   const uploadDir = options.uploadDir || path.join(require("os").tmpdir(), "health-uploads");
@@ -101,11 +114,22 @@ function createApp(options = {}) {
     auth.logAuthStartup();
   }
 
+  // Production (server/index.js) sets syncDashboardOnStart so Coolify redeploys
+  // regenerate /data/index.html from training.db without blocking /health.
+  if (options.syncDashboardOnStart) {
+    const syncPromise = dashboardSync.ensure().catch((err) => {
+      console.error("[dashboard] startup rebuild failed:", err.message || err);
+      return null;
+    });
+    app.locals.dashboardSyncPromise = syncPromise;
+  }
+
   app.get("/", (_req, res) => {
-    if (!fs.existsSync(INDEX_HTML)) {
+    const htmlPath = resolveDashboardPath(dataDir, repoRoot);
+    if (!fs.existsSync(htmlPath)) {
       return res.status(404).type("text").send("index.html not found");
     }
-    return res.sendFile(INDEX_HTML);
+    return res.sendFile(htmlPath);
   });
 
   const api = express.Router();
@@ -343,6 +367,8 @@ function createApp(options = {}) {
   });
 
   app.locals.auth = auth;
+  app.locals.dashboardSync = dashboardSync;
+  app.locals.dashboardOutput = dashboardOutput;
   return app;
 }
 

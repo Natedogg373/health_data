@@ -5,6 +5,7 @@ const crypto = require("crypto");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
+const { dashboardPath } = require("./dashboard");
 
 const STATUS_FILE = "import-status.json";
 const ACTIVE = new Set(["queued", "running"]);
@@ -58,7 +59,8 @@ class ImportManager {
     this.repoRoot = repoRoot;
     this.dataDir = dataDir;
     this.python = python;
-    this.dashboardOutput = dashboardOutput;
+    // Persist generated HTML on the data volume so Coolify redeploys keep it.
+    this.dashboardOutput = dashboardOutput || dashboardPath(dataDir);
     this.current = this._loadLast();
   }
 
@@ -158,10 +160,11 @@ class ImportManager {
       job.message = "Regenerating dashboard";
       this._persist(job);
 
-      const dashboardArgs = ["dashboard/build_dashboard.py"];
-      if (this.dashboardOutput) {
-        dashboardArgs.push("--output", this.dashboardOutput);
-      }
+      const dashboardArgs = [
+        "dashboard/build_dashboard.py",
+        "--output",
+        this.dashboardOutput,
+      ];
       const dashboard = await runCommand(this.python, dashboardArgs, {
         cwd: this.repoRoot,
         env: {

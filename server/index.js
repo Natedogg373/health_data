@@ -28,10 +28,22 @@ const app = createApp({
   repoRoot: REPO_ROOT,
   python: pythonBin(),
   logAuthStartup: true,
+  syncDashboardOnStart: true,
 });
 
 app.listen(port, "0.0.0.0", () => {
   console.log(`Listening on 0.0.0.0:${port}`);
-  console.log(`Dashboard: /`);
+  console.log(`Dashboard: / (persisted at ${dir}/index.html)`);
   console.log(`DB: ${dir}/training.db`);
+  const sync = app.locals.dashboardSyncPromise;
+  if (sync) {
+    sync.then((result) => {
+      if (!result) return;
+      if (result.rebuilt) {
+        console.log(`[dashboard] Rebuilt ${result.output} from training.db`);
+      } else {
+        console.log(`[dashboard] Using existing ${result.output}`);
+      }
+    });
+  }
 });
