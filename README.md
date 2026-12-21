@@ -69,17 +69,44 @@ The Node app serves the static dashboard at `/` and a token-protected JSON API a
 
 | Variable | Required | Default | Purpose |
 |---|---|---|---|
-| `API_TOKEN` | **Yes** for `/api/*` | unset | Bearer token. If missing, `/api/*` returns 503. |
+| `API_TOKEN` | **Yes** for `/api/*` | unset | Bearer token. If missing, `/api/*` returns 503 (unless a valid `hd_session` cookie is present when the password gate is on). |
+| `HEALTH_DATA_PASSWORD` | No | unset | Shared password for the browser gate. **Unset = gate disabled** (dashboard stays open as today). Set in Coolify to lock Funnel `/`. |
+| `SESSION_SECRET` | Recommended when gate is on | ephemeral | HMAC secret for the `hd_session` cookie. If the gate is on and this is unset, the process signs cookies with an ephemeral key and logs a warning (sessions reset on restart). |
+| `PORTFOLIO_URL` | No | `https://nates-portfolio.pages.dev` | Portfolio origin (trailing slash stripped). Login UI lives there; unauthenticated browsers are redirected back with `?app=health-data`. |
 | `HEALTH_DATA_DIR` | Recommended | `/data` (Node) | Directory that contains `training.db`. |
 | `HEALTH_EXPORT_DIR` | Local importer only | `../apple_health_export` | Folder with `export.xml`. The API import sets this per job. |
 | `PORT` | No | `3000` | Listen port. Binds `0.0.0.0`. |
 | `PYTHON` | No | `python3` | Python binary for import + dashboard rebuild. |
 
-Generate a token:
+Generate a token / session secret:
 
 ```bash
 openssl rand -hex 32
 ```
+
+### Shared-password gate (portfolio login)
+
+Same contract as house-tracker. The login UI is on the portfolio (`PORTFOLIO_URL`); this app only verifies the password and sets a cookie.
+
+If `HEALTH_DATA_PASSWORD` is **unset**, the gate is off and every HTML route works as before. Deploying this code does **not** lock anyone out until that env var is set in Coolify.
+
+When the password **is** set:
+
+| Request | Unauthenticated result |
+| --- | --- |
+| `/` and other non-API pages | `303` to `${PORTFOLIO_URL}/?app=health-data&next=<path>` |
+| `/api/*` | `401` JSON `{ "error": "unauthorized" }` |
+| `GET /health` | Always `200` (Coolify health checks) |
+| `Authorization: Bearer <API_TOKEN>` | Allowed for pages and `/api` |
+| Valid `hd_session` cookie | Allowed for pages and `/api` |
+
+Login contract (portfolio form POSTs here):
+
+- `POST /auth/login` — `application/x-www-form-urlencoded` or JSON with `password` and optional `next` (same-origin path only; open redirects collapse to `/`).
+- Correct password: sets `hd_session` (`HttpOnly`, `SameSite=Lax`, `Path=/`, 90 days, `Secure` on HTTPS) and `303` to `next`.
+- Wrong password: `303` to `${PORTFOLIO_URL}/apps/health-data?error=wrong-password`.
+- Failed attempts: 5 per IP per 15 minutes → `429`.
+- `GET /auth/logout` clears the cookie and `303`s to `${PORTFOLIO_URL}/?app=health-data`.
 
 ### Coolify (v4, Railpack)
 
@@ -88,9 +115,10 @@ openssl rand -hex 32
 3. **Environment variables** (runtime, not only build):
    - `API_TOKEN` = the token from `openssl rand -hex 32`
    - `HEALTH_DATA_DIR` = `/data`
-4. Health check path: `/health` (public, no token).
+   - Optional gate: `HEALTH_DATA_PASSWORD`, `SESSION_SECRET`, `PORTFOLIO_URL`
+4. Health check path: `/health` (public, no token — keep this after enabling the gate).
 5. Redeploy after merge. First boot has no database until you upload an export (or copy an existing `training.db` onto the volume).
-6. Expose the app on Tailscale Funnel if you want a public HTTPS URL. **`/` is not authenticated** — only `/api/*` requires the bearer token. If the dashboard should stay private, put Coolify basic auth in front or do not Funnel `/`.
+6. Expose the app on Tailscale Funnel if you want a public HTTPS URL. With the gate unset, **`/` is not authenticated** — only `/api/*` requires the bearer token. Set `HEALTH_DATA_PASSWORD` (+ `SESSION_SECRET`) to require the portfolio login for the dashboard.
 
 Python importer env vars (`HEALTH_EXPORT_DIR`, `HEALTH_DATA_DIR`) are also honored when you run `python run.py` locally.
 
