@@ -5,7 +5,7 @@ const fs = require("fs");
 const path = require("path");
 const express = require("express");
 const multer = require("multer");
-const { requireApiToken } = require("./auth");
+const { createPasswordGate } = require("./auth");
 const { dbFile } = require("./config");
 const { getSchema, withDb } = require("./db");
 const { ImportManager } = require("./import-job");
@@ -51,6 +51,7 @@ function sendError(res, err) {
 
 function createApp(options = {}) {
   const token = options.apiToken !== undefined ? options.apiToken : process.env.API_TOKEN || null;
+  const normalizedToken = token && String(token).trim() ? String(token).trim() : null;
   const dataDir = options.dataDir || process.env.HEALTH_DATA_DIR || "/data";
   const repoRoot = options.repoRoot || path.resolve(__dirname, "..");
   const python = options.python || process.env.PYTHON || "python3";
@@ -70,9 +71,18 @@ function createApp(options = {}) {
     limits: { fileSize: MAX_UPLOAD_BYTES, files: 1 },
   });
 
+  const auth = createPasswordGate({
+    password: options.healthDataPassword,
+    sessionSecret: options.sessionSecret,
+    portfolioUrl: options.portfolioUrl,
+    apiToken: normalizedToken,
+  });
+
   const app = express();
   app.disable("x-powered-by");
+  app.set("trust proxy", 1);
   app.use(express.json({ limit: "1mb" }));
+  app.use(express.urlencoded({ extended: false, limit: "32kb" }));
   app.use((req, res, next) => {
     res.set("Access-Control-Allow-Origin", "*");
     res.set("Access-Control-Allow-Headers", "Authorization, Content-Type");
@@ -81,6 +91,16 @@ function createApp(options = {}) {
     return next();
   });
 
+  // Public Coolify / deploy probe — registered before the password gate.
+  app.get("/health", (_req, res) => {
+    res.json({ ok: true });
+  });
+
+  auth.mountAuth(app);
+  if (options.logAuthStartup) {
+    auth.logAuthStartup();
+  }
+
   app.get("/", (_req, res) => {
     if (!fs.existsSync(INDEX_HTML)) {
       return res.status(404).type("text").send("index.html not found");
@@ -88,13 +108,9 @@ function createApp(options = {}) {
     return res.sendFile(INDEX_HTML);
   });
 
-  app.get("/health", (_req, res) => {
-    res.json({ ok: true });
-  });
-
   const api = express.Router();
   api.use(rateLimit({ windowMs: 60_000, max: 120 }));
-  api.use(requireApiToken(token && String(token).trim() ? String(token) : null));
+  api.use(auth.requireApiAccess(normalizedToken));
 
   api.get("/health", (_req, res) => {
     const file = dbFile(dataDir);
@@ -326,6 +342,7 @@ function createApp(options = {}) {
     return sendError(res, err);
   });
 
+  app.locals.auth = auth;
   return app;
 }
 

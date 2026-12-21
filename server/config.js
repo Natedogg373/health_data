@@ -17,6 +17,21 @@ function apiToken() {
   return value && value.length > 0 ? value : null;
 }
 
+function healthDataPassword() {
+  const value = process.env.HEALTH_DATA_PASSWORD;
+  return value && value.trim().length > 0 ? value.trim() : null;
+}
+
+function sessionSecret() {
+  const value = process.env.SESSION_SECRET;
+  return value && value.trim().length > 0 ? value.trim() : null;
+}
+
+function portfolioUrl() {
+  const raw = (process.env.PORTFOLIO_URL || "https://nates-portfolio.pages.dev").trim();
+  return raw.replace(/\/+$/, "") || "https://nates-portfolio.pages.dev";
+}
+
 function listenPort() {
   const raw = process.env.PORT;
   const port = raw ? Number.parseInt(raw, 10) : 3000;
@@ -32,6 +47,9 @@ module.exports = {
   dataDir,
   dbFile,
   apiToken,
+  healthDataPassword,
+  sessionSecret,
+  portfolioUrl,
   listenPort,
   pythonBin,
 };
