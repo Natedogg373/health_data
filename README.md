@@ -73,7 +73,7 @@ The Node app serves the static dashboard at `/` and a token-protected JSON API a
 | `HEALTH_DATA_PASSWORD` | No | unset | Shared password for the browser gate. **Unset = gate disabled** (dashboard stays open as today). Set in Coolify to lock Funnel `/`. |
 | `SESSION_SECRET` | Recommended when gate is on | ephemeral | HMAC secret for the `hd_session` cookie. If the gate is on and this is unset, the process signs cookies with an ephemeral key and logs a warning (sessions reset on restart). |
 | `PORTFOLIO_URL` | No | `https://nates-portfolio.pages.dev` | Portfolio origin (trailing slash stripped). Login UI lives there; unauthenticated browsers are redirected back with `?app=health-data`. |
-| `HEALTH_DATA_DIR` | Recommended | `/data` (Node) | Directory that contains `training.db`. |
+| `HEALTH_DATA_DIR` | Recommended | `/data` (Node) | Directory that contains `training.db` and the live `index.html` served at `/`. |
 | `HEALTH_EXPORT_DIR` | Local importer only | `../apple_health_export` | Folder with `export.xml`. The API import sets this per job. |
 | `PORT` | No | `3000` | Listen port. Binds `0.0.0.0`. |
 | `PYTHON` | No | `python3` | Python binary for import + dashboard rebuild. |
@@ -111,13 +111,13 @@ Login contract (portfolio form POSTs here):
 ### Coolify (v4, Railpack)
 
 1. Builder: **Railpack**. Start command stays `npm start` (from `railpack.json`). Port **3000**.
-2. **Persistent storage:** add a volume and mount it at **`/data`**. That directory must be writable; the app stores `training.db` and `import-status.json` there.
+2. **Persistent storage:** add a volume and mount it at **`/data`**. That directory must be writable; the app stores `training.db`, live `index.html`, and `import-status.json` there.
 3. **Environment variables** (runtime, not only build):
    - `API_TOKEN` = the token from `openssl rand -hex 32`
    - `HEALTH_DATA_DIR` = `/data`
    - Optional gate: `HEALTH_DATA_PASSWORD`, `SESSION_SECRET`, `PORTFOLIO_URL`
-4. Health check path: `/health` (public, no token — keep this after enabling the gate).
-5. Redeploy after merge. First boot has no database until you upload an export (or copy an existing `training.db` onto the volume).
+4. Health check path: `/health` (public, no token — keep this after enabling the gate). Startup regenerates `/data/index.html` from `training.db` in the background when the HTML is missing or older than the DB, so Coolify healthchecks stay fast across redeploys.
+5. Redeploy after merge. First boot has no database until you upload an export (or copy an existing `training.db` onto the volume). If the volume already has a newer DB than the image's baked-in `index.html`, the next start rebuilds the live dashboard automatically.
 6. Expose the app on Tailscale Funnel if you want a public HTTPS URL. With the gate unset, **`/` is not authenticated** — only `/api/*` requires the bearer token. Set `HEALTH_DATA_PASSWORD` (+ `SESSION_SECRET`) to require the portfolio login for the dashboard.
 
 Python importer env vars (`HEALTH_EXPORT_DIR`, `HEALTH_DATA_DIR`) are also honored when you run `python run.py` locally.
@@ -256,7 +256,7 @@ curl -sS -H "Authorization: Bearer $API_TOKEN" \
   "$HOST/api/query"
 ```
 
-**POST /api/import** — upload an Apple Health export ZIP (up to ~500MB). Runs `python run.py --fresh` into `HEALTH_DATA_DIR`, then rebuilds `index.html`. Returns **202** and a job id; poll status (imports take several minutes on a full export).
+**POST /api/import** — upload an Apple Health export ZIP (up to ~500MB). Runs `python run.py --fresh` into `HEALTH_DATA_DIR`, then rebuilds `$HEALTH_DATA_DIR/index.html` (the live dashboard Coolify serves at `/`). Returns **202** and a job id; poll status (imports take several minutes on a full export).
 
 ```bash
 # On a Mac, after Health.app → Profile → Export All Health Data
