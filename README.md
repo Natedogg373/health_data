@@ -145,6 +145,10 @@ Set `BASE_PATH=/training` to serve the app under a path on a shared origin. Leav
 
 Python importer env vars (`HEALTH_EXPORT_DIR`, `HEALTH_DATA_DIR`) are also honored when you run `python run.py` locally.
 
+### Display check
+
+`scripts/check-display.mjs` (`npm run check:display`) opens every dashboard section at 320, 375, 390, 430 and 1280 px and fails on horizontal overflow (`scrollWidth` > viewport width). It also fails on header/tab tap targets under 44 px, overlapping tabs or shoe scale labels, and section content hidden under the sticky header. Pass `--unprefixed <url>` and/or `--prefixed <url>`; authenticate with `HEALTH_CHECK_TOKEN` (Bearer) or `HEALTH_CHECK_COOKIE`. It needs Playwright (`PLAYWRIGHT_MODULE` can point at an install).
+
 ### Local server
 
 ```bash

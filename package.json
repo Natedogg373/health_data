@@ -9,7 +9,8 @@
   "scripts": {
     "start": "node --experimental-sqlite server/index.js",
     "test": "node --experimental-sqlite --test test/*.test.js && python3 test/test_dashboard.py",
-    "build": "echo 'index.html is prebuilt'"
+    "build": "echo 'index.html is prebuilt'",
+    "check:display": "node scripts/check-display.mjs"
   },
   "dependencies": {
     "express": "^4.21.2",
