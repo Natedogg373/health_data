@@ -43,6 +43,51 @@
       top: 0;
       z-index: 100;
     }
+    .site-nav {
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+      margin-bottom: 0.6rem;
+      min-width: 0;
+    }
+    .site-nav a {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.35rem;
+      text-decoration: none;
+      font-size: 0.9rem;
+      font-weight: 600;
+      line-height: 1.2;
+      padding: 0.4rem 0.75rem;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      white-space: nowrap;
+    }
+    .site-nav a.portfolio-link {
+      color: var(--bg);
+      background: var(--accent);
+      border-color: var(--accent);
+    }
+    .site-nav a.portfolio-link:hover { filter: brightness(1.1); }
+    .site-nav a.home-link { color: var(--text); background: var(--surface2); }
+    .site-nav a.home-link:hover { border-color: var(--accent); }
+    .site-nav a[aria-current="page"] { box-shadow: inset 0 0 0 1px var(--accent); }
+    .site-nav a:focus-visible, nav.tabs button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    nav.tabs a.tab {
+      display: inline-block;
+      text-decoration: none;
+      color: var(--muted);
+      font-size: 0.9rem;
+      padding: 0.65rem 1rem;
+      border-bottom: 2px solid transparent;
+      white-space: nowrap;
+      transition: color 0.15s, border-color 0.15s;
+    }
+    nav.tabs a.tab:hover { color: var(--text); }
+    nav.tabs a.tab.active {
+      color: var(--accent);
+      border-bottom-color: var(--accent);
+    }
     .header-top {
       display: flex;
       flex-wrap: wrap;
@@ -81,6 +126,8 @@
     }
     main { padding: 1.5rem; max-width: 1200px; margin: 0 auto; }
     .panel { display: none; animation: fade 0.2s ease; }
+    .panel, body { scroll-margin-top: 0; }
+    html { scroll-padding-top: 12rem; }
     .panel.active { display: block; }
     @keyframes fade { from { opacity: 0; } to { opacity: 1; } }
     .banner {
@@ -406,18 +453,22 @@
 </head>
 <body>
   <header>
+    <nav class="site-nav" aria-label="Site">
+      <a class="portfolio-link" href="https://nates-portfolio.pages.dev">&larr; Portfolio</a>
+      <a class="home-link" href="#overview" data-home aria-current="page">Home</a>
+    </nav>
     <div class="header-top">
-      <h1>Training Dashboard</h1>
+      <h1><a href="#overview" data-home style="color:inherit;text-decoration:none">Training Dashboard</a></h1>
       <div class="meta" id="header-meta"></div>
     </div>
     <div class="goal-line" id="goal-line"></div>
-    <nav class="tabs" role="tablist">
-      <button role="tab" data-tab="overview" class="active">Overview</button>
-      <button role="tab" data-tab="effort">Effort</button>
-      <button role="tab" data-tab="volume">Volume</button>
-      <button role="tab" data-tab="recovery">Recovery</button>
-      <button role="tab" data-tab="shoes">Shoes</button>
-      <button role="tab" data-tab="more">More</button>
+    <nav class="tabs" role="tablist" aria-label="Dashboard sections">
+      <a role="tab" class="tab active" href="#overview" data-tab="overview" aria-selected="true">Overview</a>
+      <a role="tab" class="tab" href="#effort" data-tab="effort" aria-selected="false">Effort</a>
+      <a role="tab" class="tab" href="#volume" data-tab="volume" aria-selected="false">Volume</a>
+      <a role="tab" class="tab" href="#recovery" data-tab="recovery" aria-selected="false">Recovery</a>
+      <a role="tab" class="tab" href="#shoes" data-tab="shoes" aria-selected="false">Shoes</a>
+      <a role="tab" class="tab" href="#more" data-tab="more" aria-selected="false">More</a>
     </nav>
   </header>
 
@@ -1446,16 +1497,46 @@
       });
     }
 
-    document.querySelectorAll("nav.tabs button").forEach(btn => {
-      btn.addEventListener("click", () => {
-        document.querySelectorAll("nav.tabs button").forEach(b => b.classList.remove("active"));
-        document.querySelectorAll(".panel").forEach(p => p.classList.remove("active"));
-        btn.classList.add("active");
-        document.getElementById(btn.dataset.tab).classList.add("active");
+    // Tabs are links (#overview, #shoes, ...) so each section has its own URL,
+    // the browser back button works, and the header shows the current section.
+    const TAB_NAMES = Array.from(document.querySelectorAll("nav.tabs a.tab")).map(a => a.dataset.tab);
+    function currentTabFromHash() {
+      const name = (location.hash || "").replace(/^#/, "");
+      return TAB_NAMES.includes(name) ? name : "overview";
+    }
+    function activateTab(name) {
+      document.querySelectorAll("nav.tabs a.tab").forEach(a => {
+        const on = a.dataset.tab === name;
+        a.classList.toggle("active", on);
+        a.setAttribute("aria-selected", on ? "true" : "false");
+        if (on) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
+      });
+      document.querySelectorAll(".panel").forEach(p => p.classList.toggle("active", p.id === name));
+      document.querySelectorAll("[data-home]").forEach(a => {
+        if (name === "overview") a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
+      });
+      window.dispatchEvent(new Event("resize"));
+      // On narrow screens the tab row scrolls; keep the current tab visible.
+      const current = document.querySelector("nav.tabs a.tab.active");
+      const bar = document.querySelector("nav.tabs");
+      if (current && bar && bar.scrollWidth > bar.clientWidth) {
+        const left = current.offsetLeft - (bar.clientWidth - current.offsetWidth) / 2;
+        bar.scrollTo({ left: Math.max(0, left) });
+      }
+    }
+    window.addEventListener("hashchange", () => activateTab(currentTabFromHash()));
+    document.querySelectorAll("[data-home]").forEach(a => {
+      a.addEventListener("click", (e) => {
+        if (currentTabFromHash() === "overview") e.preventDefault();
+        else location.hash = "overview";
+        e.preventDefault();
+        activateTab("overview");
+        window.scrollTo({ top: 0 });
       });
     });
 
     renderHeader();
+    activateTab(currentTabFromHash());
     renderOverview();
     renderEffort();
     renderVolume();
