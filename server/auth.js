@@ -1,8 +1,11 @@
 "use strict";
 
 const crypto = require("crypto");
+const { publicOrigin } = require("./basepath");
 
-const COOKIE_NAME = "hd_session";
+const COOKIE_NAME = "health_data_session";
+// Previous cookie name. It is ignored and cleared on login/logout; holders re-login once.
+const LEGACY_COOKIE_NAME = "hd_session";
 const APP_SLUG = "health-data";
 const DEFAULT_PORTFOLIO_URL = "https://nates-portfolio.pages.dev";
 const MAX_AGE_MS = 90 * 24 * 60 * 60 * 1000;
@@ -69,6 +72,34 @@ function safeNextPath(raw) {
 
 function requestPath(req) {
   return safeNextPath(req.originalUrl || req.url || "/");
+}
+
+function basePathOf(req) {
+  return (req && req.appBasePath) || "";
+}
+
+/** Public path of the current request, including the base path when prefixed. */
+function publicRequestPath(req) {
+  const base = basePathOf(req);
+  // req.url has the base path stripped already; originalUrl still carries it.
+  const inner = safeNextPath(req.url || "/");
+  if (!base) return inner;
+  return inner === "/" ? `${base}/` : `${base}${inner}`;
+}
+
+/**
+ * Where a successful login (or a disabled gate) sends the browser.
+ * Unprefixed: unchanged root-relative path. Prefixed: always under the base
+ * path, so `/` or an unsafe value lands on the app home instead of the
+ * portfolio at the origin root.
+ */
+function appNextPath(req, raw) {
+  const base = basePathOf(req);
+  const next = safeNextPath(raw);
+  if (!base) return next;
+  if (next === "/" || next === base) return `${base}/`;
+  if (next.startsWith(`${base}/`)) return next;
+  return `${base}${next}`;
 }
 
 function parseCookieHeader(header) {
@@ -236,47 +267,69 @@ function createPasswordGate(options = {}) {
     return bearerMatches(req) || hasValidSession(req);
   }
 
-  function setSessionCookie(req, res) {
-    res.cookie(COOKIE_NAME, signSession(), {
+  function cookiePath(req) {
+    return basePathOf(req) || "/";
+  }
+
+  function clearLegacyCookie(req, res) {
+    res.clearCookie(LEGACY_COOKIE_NAME, {
       httpOnly: true,
       sameSite: "lax",
       path: "/",
+      secure: wantsSecureCookie(req),
+    });
+  }
+
+  function setSessionCookie(req, res) {
+    clearLegacyCookie(req, res);
+    res.cookie(COOKIE_NAME, signSession(), {
+      httpOnly: true,
+      sameSite: "lax",
+      path: cookiePath(req),
       maxAge: MAX_AGE_MS,
       secure: wantsSecureCookie(req),
     });
   }
 
   function clearSessionCookie(req, res) {
+    clearLegacyCookie(req, res);
     res.clearCookie(COOKIE_NAME, {
       httpOnly: true,
       sameSite: "lax",
-      path: "/",
+      path: cookiePath(req),
       secure: wantsSecureCookie(req),
     });
   }
 
-  function unauthenticatedLocation(nextPath) {
-    const next = safeNextPath(nextPath);
-    return `${getPortfolioUrl()}/?app=${APP_SLUG}&next=${encodeURIComponent(next)}`;
+  // With a base path the portfolio lives at / on the same origin, so send the
+  // browser there with an absolute URL built from X-Forwarded-Proto/Host.
+  // Without one, keep the external portfolio URL used by the :8443 deployment.
+  function portfolioOrigin(req) {
+    return basePathOf(req) ? publicOrigin(req) : getPortfolioUrl();
   }
 
-  function wrongPasswordLocation() {
-    return `${getPortfolioUrl()}/apps/${APP_SLUG}?error=wrong-password`;
+  function unauthenticatedLocation(req) {
+    const next = publicRequestPath(req);
+    return `${portfolioOrigin(req)}/?app=${APP_SLUG}&next=${encodeURIComponent(next)}`;
   }
 
-  function logoutLocation() {
-    return `${getPortfolioUrl()}/?app=${APP_SLUG}`;
+  function wrongPasswordLocation(req) {
+    return `${portfolioOrigin(req)}/apps/${APP_SLUG}?error=wrong-password`;
+  }
+
+  function logoutLocation(req) {
+    return `${portfolioOrigin(req)}/?app=${APP_SLUG}`;
   }
 
   function rejectUnauthenticated(req, res) {
     if (req.path.startsWith("/api") || req.originalUrl?.startsWith("/api")) {
       return res.status(401).json({ error: "unauthorized" });
     }
-    return res.redirect(303, unauthenticatedLocation(requestPath(req)));
+    return res.redirect(303, unauthenticatedLocation(req));
   }
 
   function loginHandler(req, res) {
-    const nextPath = safeNextPath(req.body?.next);
+    const nextPath = appNextPath(req, req.body?.next);
     if (!isGateEnabled()) {
       return res.redirect(303, nextPath);
     }
@@ -289,7 +342,7 @@ function createPasswordGate(options = {}) {
     const submitted = req.body?.password;
     if (typeof submitted !== "string" || !passwordMatches(submitted)) {
       recordFailure(ip);
-      return res.redirect(303, wrongPasswordLocation());
+      return res.redirect(303, wrongPasswordLocation(req));
     }
 
     clearFailures(ip);
@@ -300,9 +353,9 @@ function createPasswordGate(options = {}) {
   function logoutHandler(req, res) {
     clearSessionCookie(req, res);
     if (!isGateEnabled()) {
-      return res.redirect(303, "/");
+      return res.redirect(303, appNextPath(req, "/"));
     }
-    return res.redirect(303, logoutLocation());
+    return res.redirect(303, logoutLocation(req));
   }
 
   function gateMiddleware(req, res, next) {

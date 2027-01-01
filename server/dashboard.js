@@ -25,14 +25,39 @@ function resolveDashboardPath(dataDir, repoRoot) {
   return repoDashboardPath(repoRoot);
 }
 
-function needsRebuild(dataDir, outputPath = dashboardPath(dataDir)) {
+// Generator inputs. A deploy that changes any of these gives them fresh
+// mtimes, so the persisted dashboard is rebuilt even when the DB is older.
+const GENERATOR_INPUTS = [
+  "dashboard/build_dashboard.py",
+  "dashboard/template.html",
+  "dashboard/queries.py",
+  "dashboard/shoes.py",
+  "dashboard/shoes.json",
+  "dashboard/training_config.py",
+];
+
+function newestGeneratorMtime(repoRoot) {
+  if (!repoRoot) return 0;
+  let newest = 0;
+  for (const rel of GENERATOR_INPUTS) {
+    try {
+      newest = Math.max(newest, fs.statSync(path.join(repoRoot, rel)).mtimeMs);
+    } catch {
+      // Optional input missing; ignore.
+    }
+  }
+  return newest;
+}
+
+function needsRebuild(dataDir, outputPath = dashboardPath(dataDir), repoRoot = null) {
   const db = dbFile(dataDir);
   if (!fs.existsSync(db)) return false;
   if (!fs.existsSync(outputPath)) return true;
   try {
     const dbMtime = fs.statSync(db).mtimeMs;
     const htmlMtime = fs.statSync(outputPath).mtimeMs;
-    return dbMtime > htmlMtime;
+    if (dbMtime > htmlMtime) return true;
+    return newestGeneratorMtime(repoRoot) > htmlMtime;
   } catch {
     return true;
   }
@@ -90,7 +115,7 @@ function createDashboardSync({ repoRoot, dataDir, python = "python3", output }) 
   let inflight = null;
 
   async function ensure({ force = false } = {}) {
-    if (!force && !needsRebuild(dataDir, out)) {
+    if (!force && !needsRebuild(dataDir, out, repoRoot)) {
       return { rebuilt: false, output: out, skipped: true };
     }
     if (inflight) return inflight;
@@ -116,6 +141,7 @@ module.exports = {
   repoDashboardPath,
   resolveDashboardPath,
   needsRebuild,
+  GENERATOR_INPUTS,
   rebuildDashboard,
   createDashboardSync,
 };

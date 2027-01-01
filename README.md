@@ -79,12 +79,13 @@ The Node app serves the static dashboard at `/` and a token-protected JSON API a
 
 | Variable | Required | Default | Purpose |
 |---|---|---|---|
-| `API_TOKEN` | **Yes** for `/api/*` | unset | Bearer token. If missing, `/api/*` returns 503 (unless a valid `hd_session` cookie is present when the password gate is on). |
+| `API_TOKEN` | **Yes** for `/api/*` | unset | Bearer token. If missing, `/api/*` returns 503 (unless a valid `health_data_session` cookie is present when the password gate is on). |
 | `HEALTH_DATA_PASSWORD` | No | unset | Shared password for the browser gate. **Unset = gate disabled** (dashboard stays open as today). Set in Coolify to lock Funnel `/`. |
-| `SESSION_SECRET` | Recommended when gate is on | ephemeral | HMAC secret for the `hd_session` cookie. If the gate is on and this is unset, the process signs cookies with an ephemeral key and logs a warning (sessions reset on restart). |
+| `SESSION_SECRET` | Recommended when gate is on | ephemeral | HMAC secret for the `health_data_session` cookie. If the gate is on and this is unset, the process signs cookies with an ephemeral key and logs a warning (sessions reset on restart). |
 | `PORTFOLIO_URL` | No | `https://nates-portfolio.pages.dev` | Portfolio origin (trailing slash stripped). Login UI lives there; unauthenticated browsers are redirected back with `?app=health-data`. |
 | `HEALTH_DATA_DIR` | Recommended | `/data` (Node) | Directory that contains `training.db` and the live `index.html` served at `/`. |
 | `HEALTH_EXPORT_DIR` | Local importer only | `../apple_health_export` | Folder with `export.xml`. The API import sets this per job. |
+| `BASE_PATH` | No | empty | Path prefix when served under a shared origin, e.g. `/training`. Empty = served at the root. |
 | `PORT` | No | `3000` | Listen port. Binds `0.0.0.0`. |
 | `PYTHON` | No | `python3` | Python binary for import + dashboard rebuild. |
 
@@ -108,15 +109,27 @@ When the password **is** set:
 | `/api/*` | `401` JSON `{ "error": "unauthorized" }` |
 | `GET /health` | Always `200` (Coolify health checks) |
 | `Authorization: Bearer <API_TOKEN>` | Allowed for pages and `/api` |
-| Valid `hd_session` cookie | Allowed for pages and `/api` |
+| Valid `health_data_session` cookie | Allowed for pages and `/api` |
 
 Login contract (portfolio form POSTs here):
 
 - `POST /auth/login` — `application/x-www-form-urlencoded` or JSON with `password` and optional `next` (same-origin path only; open redirects collapse to `/`).
-- Correct password: sets `hd_session` (`HttpOnly`, `SameSite=Lax`, `Path=/`, 90 days, `Secure` on HTTPS) and `303` to `next`.
+- Correct password: sets `health_data_session` (`HttpOnly`, `SameSite=Lax`, `Path=/`, 90 days, `Secure` on HTTPS) and `303` to `next`.
 - Wrong password: `303` to `${PORTFOLIO_URL}/apps/health-data?error=wrong-password`.
 - Failed attempts: 5 per IP per 15 minutes → `429`.
 - `GET /auth/logout` clears the cookie and `303`s to `${PORTFOLIO_URL}/?app=health-data`.
+
+### Base path (shared origin, e.g. `/training`)
+
+Set `BASE_PATH=/training` to serve the app under a path on a shared origin. Leave it unset (default) to serve at the root, as on the current `:8443` URL.
+
+- The reverse proxy must **pass the prefix through unchanged** (do not strip `/training`). The app also honors `X-Forwarded-Prefix` when `BASE_PATH` is unset.
+- Every route works under the prefix: `/training/`, `/training/health`, `/training/api/*` (including `/training/api/import`), `/training/dashboard/assets/*`, `/training/auth/login`, `/training/auth/logout`. The same routes also still answer without the prefix, so a container health check on `/health` keeps working.
+- `GET /training` redirects (308) to `/training/` so relative asset URLs resolve under the prefix.
+- With a base path, the "← Portfolio" link and the login/logout redirects go to the same-origin portfolio at `/` (absolute URLs built from `X-Forwarded-Proto` and `X-Forwarded-Host`). Without one, they keep using `PORTFOLIO_URL` (`https://nates-portfolio.pages.dev`).
+- The session cookie is `health_data_session` with `Path` = `BASE_PATH` (`/` when empty). The old `hd_session` cookie is ignored and cleared on login/logout, so everyone logs in once after this change.
+- Dashboard links, tabs, and the shoe photo use relative URLs, so the generated `index.html` works at either location.
+- On startup the dashboard is rebuilt when `training.db` **or** a generator input (`dashboard/template.html`, `build_dashboard.py`, `queries.py`, `shoes.py`, `shoes.json`, `training_config.py`) is newer than `/data/index.html`, so template changes show up after a redeploy.
 
 ### Coolify (v4, Railpack)
 

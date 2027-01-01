@@ -5,7 +5,8 @@ const fs = require("fs");
 const path = require("path");
 const express = require("express");
 const multer = require("multer");
-const { createPasswordGate } = require("./auth");
+const { createPasswordGate, DEFAULT_PORTFOLIO_URL } = require("./auth");
+const { basePathMiddleware, configuredBasePath } = require("./basepath");
 const { dbFile } = require("./config");
 const {
   createDashboardSync,
@@ -94,6 +95,8 @@ function createApp(options = {}) {
   const app = express();
   app.disable("x-powered-by");
   app.set("trust proxy", 1);
+  // Serve every route under BASE_PATH (or X-Forwarded-Prefix) as well as at the root.
+  app.use(basePathMiddleware(configuredBasePath(options.basePath)));
   app.use(express.json({ limit: "1mb" }));
   app.use(express.urlencoded({ extended: false, limit: "32kb" }));
   app.use((req, res, next) => {
@@ -124,12 +127,21 @@ function createApp(options = {}) {
     app.locals.dashboardSyncPromise = syncPromise;
   }
 
-  app.get("/", (_req, res) => {
+  app.get("/", (req, res) => {
     const htmlPath = resolveDashboardPath(dataDir, repoRoot);
     if (!fs.existsSync(htmlPath)) {
       return res.status(404).type("text").send("index.html not found");
     }
-    return res.sendFile(htmlPath);
+    // Under a base path the portfolio is at / on the same origin.
+    const portfolioHref = req.appBasePath ? "/" : DEFAULT_PORTFOLIO_URL;
+    const html = fs
+      .readFileSync(htmlPath, "utf8")
+      .replace(
+        /(<a class="portfolio-link" href=")[^"]*(")/,
+        (_m, a, b) => `${a}${portfolioHref}${b}`,
+      );
+    res.set("Cache-Control", "no-cache");
+    return res.type("html").send(html);
   });
 
   app.use(
